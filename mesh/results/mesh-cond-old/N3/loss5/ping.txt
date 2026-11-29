@@ -1,0 +1,5 @@
+PING 10.10.3.10 (10.10.3.10) 56(84) bytes of data.
+
+--- 10.10.3.10 ping statistics ---
+30 packets transmitted, 26 received, 13.3333% packet loss, time 10476ms
+rtt min/avg/max/mdev = 0.071/0.115/0.404/0.083 ms

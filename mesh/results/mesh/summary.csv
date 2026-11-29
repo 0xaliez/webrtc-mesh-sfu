@@ -1,0 +1,6 @@
+group,runs,up_kbps_mean,up_kbps_sd,down_kbps_mean,down_kbps_sd,fps_mean,fps_sd,jitter_ms_mean,rtt_ms_mean,setup_ms_mean,lost_pkts_mean,cpu_busy_pct_mean
+N2,3,75.8,1.5,75.8,1.8,10.0,0.0,4.3,n/a,n/a,0.0,11
+N3,3,151.1,0.6,150.8,1.1,10.0,0.0,7.0,n/a,n/a,0.0,35
+N4,3,203.0,42.3,202.4,43.5,8.6,2.3,24.5,n/a,n/a,0.0,66
+N5,3,294.5,5.2,295.0,6.7,9.4,0.4,49.4,n/a,n/a,0.0,87
+N6,3,316.1,63.2,316.4,64.9,7.6,2.1,90.7,n/a,n/a,0.0,94

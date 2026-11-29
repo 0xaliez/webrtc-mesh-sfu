@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mesh call</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #111; color: #eee; }
+  #videos { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  figure { margin: 0; }
+  figcaption { font-size: 13px; padding: 2px 0; }
+  video { width: 320px; height: 180px; background: #000; display: block; }
+  #controls label { margin-right: 12px; }
+  #controls input { width: 64px; }
+  pre { background: #222; padding: 8px; }
+</style>
+<h3>Mesh call: <span id="me">connecting...</span></h3>
+<div id="controls">
+  <label>Width <input id="w"></label>
+  <label>Height <input id="h"></label>
+  <label>FPS <input id="fps"></label>
+  <label>Max kbps per stream <input id="kbps"></label>
+  <button id="apply">Apply</button>
+</div>
+<div id="videos"></div>
+<pre id="stats">waiting for peers...</pre>
+
+<script>
+const $ = id => document.getElementById(id);
+// defaults can be overridden in the URL: ?w=320&h=180&fps=15&kbps=500
+const q = new URLSearchParams(location.search);
+const cfg = { w: +q.get('w') || 256, h: +q.get('h') || 144, fps: +q.get('fps') || 10, kbps: +q.get('kbps') || 500 };
+for (const k of Object.keys(cfg)) $(k).value = cfg[k];
+let MAX_BITRATE = cfg.kbps * 1000;
+
+const peers = new Map();             // peer id -> RTCPeerConnection
+window.statsLog = [];                // one row per second; read by the test harness
+let localStream;
+
+function addTile(id, label) {        // one labelled video tile per participant
+  let fig = $('t-' + id);
+  if (!fig) {
+    fig = document.createElement('figure'); fig.id = 't-' + id;
+    const v = document.createElement('video');
+    v.id = 'v-' + id; v.autoplay = true; v.muted = true; v.playsInline = true;
+    const cap = document.createElement('figcaption'); cap.textContent = label;
+    fig.append(v, cap); $('videos').appendChild(fig);
+  }
+  return $('v-' + id);
+}
+
+const mediaReady = navigator.mediaDevices
+  .getUserMedia({ video: { width: cfg.w, height: cfg.h, frameRate: cfg.fps }, audio: false })
+  .then(s => { localStream = s; addTile('me', 'you (local preview)').srcObject = s; });
+
+const ws = new WebSocket('ws://' + location.host);
+function send(to, type, payload) { ws.send(JSON.stringify({ to, type, ...payload })); }
+
+function createPeer(id, offerer) {
+  const pc = new RTCPeerConnection({ iceServers: [] });   // no STUN/TURN: host candidates only
+  peers.set(id, pc);
+  pc.t0 = performance.now();      // setup time = from creating the connection to ICE connected
+  pc.oniceconnectionstatechange = () => {
+    if (!pc.setupMs && ['connected', 'completed'].includes(pc.iceConnectionState)) pc.setupMs = Math.round(performance.now() - pc.t0);
+  };
+  if (offerer) {
+    pc.addTransceiver(localStream.getVideoTracks()[0], {
+      direction: 'sendrecv', streams: [localStream], sendEncodings: [{ maxBitrate: MAX_BITRATE }]
+    });
+  }   // the answering side reuses the transceiver created by the offer (see handle)
+  pc.onicecandidate = e => { if (e.candidate) send(id, 'ice', { candidate: e.candidate }); };
+  pc.ontrack = e => { addTile(id, 'peer ' + id).srcObject = e.streams[0]; };
+  return pc;
+}
+
+async function handle(m) {
+  await mediaReady;
+  if (m.type === 'welcome') {
+    $('me').textContent = m.id;
+    for (const id of m.peers) {                      // newcomer offers to everyone already present
+      const pc = createPeer(id, true);
+      await pc.setLocalDescription(await pc.createOffer());
+      send(id, 'offer', { sdp: pc.localDescription });
+    }
+  } else if (m.type === 'offer') {
+    const pc = createPeer(m.from, false);
+    await pc.setRemoteDescription(m.sdp);
+    const t = pc.getTransceivers()[0];               // attach our camera to the offered transceiver
+    t.direction = 'sendrecv';
+    await t.sender.replaceTrack(localStream.getVideoTracks()[0]);
+    await capBitrate(t.sender);
+    await pc.setLocalDescription(await pc.createAnswer());
+    send(m.from, 'answer', { sdp: pc.localDescription });
+  } else if (m.type === 'answer') {
+    await peers.get(m.from).setRemoteDescription(m.sdp);
+  } else if (m.type === 'ice') {
+    const pc = peers.get(m.from);
+    if (pc) await pc.addIceCandidate(m.candidate);
+  } else if (m.type === 'peer-left') {
+    const pc = peers.get(m.id);
+    if (pc) { pc.close(); peers.delete(m.id); }
+    const fig = $('t-' + m.id); if (fig) fig.remove();
+  }
+}
+
+async function capBitrate(sender) {
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+    p.encodings[0].maxBitrate = MAX_BITRATE;
+    await sender.setParameters(p);
+  } catch (err) { console.error('setParameters failed', err); }
+}
+
+// live tweaking from the page: resolution/fps change the camera, kbps changes every outgoing stream
+$('apply').onclick = async () => {
+  for (const k of Object.keys(cfg)) cfg[k] = +$(k).value;
+  MAX_BITRATE = cfg.kbps * 1000;
+  await localStream.getVideoTracks()[0].applyConstraints({ width: cfg.w, height: cfg.h, frameRate: cfg.fps });
+  for (const pc of peers.values()) for (const s of pc.getSenders()) await capBitrate(s);
+};
+
+// handle messages one at a time so offers, answers and ICE never race each other
+let chain = Promise.resolve();
+ws.onmessage = e => { const m = JSON.parse(e.data); chain = chain.then(() => handle(m)).catch(console.error); };
+
+// Once per second: total video bytes up/down across all peer connections
+let prev = { up: 0, down: 0, t: performance.now() };
+let sampling = false;
+setInterval(async () => {
+  if (sampling) return;          // a starved page can queue timers; never run two samples at once
+  sampling = true;
+  try {
+  let up = 0, down = 0, lost = 0; const jit = [], fpsList = [], rtts = [];
+  for (const pc of peers.values()) {
+    (await pc.getStats()).forEach(r => {
+      if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded' && r.currentRoundTripTime) rtts.push(r.currentRoundTripTime * 1000);
+      if (r.type === 'outbound-rtp' && r.kind === 'video') up += r.bytesSent;
+      if (r.type === 'inbound-rtp' && r.kind === 'video') {
+        down += r.bytesReceived; lost += r.packetsLost; jit.push(r.jitter);
+        if (r.framesPerSecond) fpsList.push(r.framesPerSecond);
+      }
+    });
+  }
+  const now = performance.now(), dt = (now - prev.t) / 1000;
+  if (dt < 0.5) return;          // too soon after the last sample: the rate would be meaningless
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const row = {
+    t_s: Math.round(now / 1000), peers: peers.size,
+    up_kbps: Math.round(Math.max(0, up - prev.up) * 8 / 1000 / dt),
+    down_kbps: Math.round(Math.max(0, down - prev.down) * 8 / 1000 / dt),
+    packets_lost: lost, jitter_ms: +(avg(jit) * 1000).toFixed(1), fps: +avg(fpsList).toFixed(1),
+    rtt_ms: +avg(rtts).toFixed(1), setup_ms: Math.max(0, ...[...peers.values()].map(p => p.setupMs || 0))
+  };
+  prev = { up, down, t: now };
+  window.statsLog.push(row);
+  $('stats').textContent = JSON.stringify(row, null, 1);
+  } finally { sampling = false; }
+}, 1000);
+</script>

@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SFU call</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #111; color: #eee; }
+  #videos { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  figure { margin: 0; }
+  figcaption { font-size: 13px; padding: 2px 0; }
+  video { width: 320px; height: 180px; background: #000; display: block; }
+  pre { background: #222; padding: 8px; }
+</style>
+<h3>SFU call (LiveKit): <span id="me">connecting...</span></h3>
+<div id="videos"></div>
+<pre id="stats">waiting for peers...</pre>
+
+<script>
+// Record every RTCPeerConnection the LiveKit library creates, so we can read its stats like in the mesh page.
+window.pcs = [];
+const OrigPC = window.RTCPeerConnection;
+window.RTCPeerConnection = class extends OrigPC {
+  constructor(...a) {
+    super(...a);
+    window.pcs.push(this);
+    this.addEventListener('iceconnectionstatechange', () => {
+      if (!this.setupMs && ['connected', 'completed'].includes(this.iceConnectionState))
+        this.setupMs = Math.round(performance.now() - (window.T0 || 0));   // from the start of room.connect()
+    });
+  }
+};
+</script>
+<script src="/livekit-client.umd.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+window.statsLog = [];
+let room;
+
+function addTile(id, label) {
+  let fig = $('t-' + id);
+  if (!fig) {
+    fig = document.createElement('figure'); fig.id = 't-' + id;
+    const v = document.createElement('video');
+    v.id = 'v-' + id; v.autoplay = true; v.muted = true; v.playsInline = true;
+    const cap = document.createElement('figcaption'); cap.textContent = label;
+    fig.append(v, cap); $('videos').appendChild(fig);
+  }
+  return $('v-' + id);
+}
+
+async function main() {
+  const identity = 'u' + Math.random().toString(36).slice(2, 8);
+  const { token } = await (await fetch('/token?identity=' + identity)).json();
+  room = new LivekitClient.Room({
+    adaptiveStream: false, dynacast: false,                     // same fixed settings as the mesh
+    videoCaptureDefaults: { resolution: { width: 256, height: 144, frameRate: 10 } },
+    publishDefaults: { simulcast: false, videoCodec: 'vp8', videoEncoding: { maxBitrate: 500000, maxFramerate: 10 } }
+  });
+  room.on(LivekitClient.RoomEvent.TrackSubscribed, (track, pub, p) => {
+    if (track.kind === 'video') track.attach(addTile(p.identity, 'peer ' + p.identity));
+  });
+  room.on(LivekitClient.RoomEvent.ParticipantDisconnected, p => { const f = $('t-' + p.identity); if (f) f.remove(); });
+  window.T0 = performance.now();
+  await room.connect('ws://' + location.hostname + ':7880', token);
+  $('me').textContent = identity;
+  await room.localParticipant.setCameraEnabled(true);
+  const pub = room.localParticipant.getTrackPublication(LivekitClient.Track.Source.Camera);
+  if (pub && pub.track) pub.track.attach(addTile('me', 'you (local preview)'));
+}
+main().catch(e => { console.error('join failed', e); $('stats').textContent = 'join failed: ' + e.message; });
+window.leave = async () => { if (room) await room.disconnect(); };   // called by client.js before it closes the browser
+
+// Once per second: total video bytes up/down across LiveKit's peer connections (same row format as the mesh page)
+let prev = { up: 0, down: 0, t: performance.now() };
+let sampling = false;
+setInterval(async () => {
+  if (sampling || !room) return;
+  sampling = true;
+  try {
+    let up = 0, down = 0, lost = 0; const jit = [], fpsList = [], rtts = [];
+    const live = window.pcs.filter(pc => pc.connectionState !== 'closed');
+    for (const pc of live) {
+      (await pc.getStats()).forEach(r => {
+        if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded' && r.currentRoundTripTime) rtts.push(r.currentRoundTripTime * 1000);
+        if (r.type === 'outbound-rtp' && r.kind === 'video') up += r.bytesSent;
+        if (r.type === 'inbound-rtp' && r.kind === 'video') {
+          down += r.bytesReceived; lost += r.packetsLost; jit.push(r.jitter);
+          if (r.framesPerSecond) fpsList.push(r.framesPerSecond);
+        }
+      });
+    }
+    const now = performance.now(), dt = (now - prev.t) / 1000;
+    if (dt < 0.5) return;
+    const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+    const row = {
+      t_s: Math.round(now / 1000), peers: room.remoteParticipants.size,
+      up_kbps: Math.round(Math.max(0, up - prev.up) * 8 / 1000 / dt),
+      down_kbps: Math.round(Math.max(0, down - prev.down) * 8 / 1000 / dt),
+      packets_lost: lost, jitter_ms: +(avg(jit) * 1000).toFixed(1), fps: +avg(fpsList).toFixed(1),
+      rtt_ms: +avg(rtts).toFixed(1), setup_ms: Math.max(0, ...live.map(p => p.setupMs || 0))
+    };
+    prev = { up, down, t: now };
+    window.statsLog.push(row);
+    $('stats').textContent = JSON.stringify(row, null, 1);
+  } finally { sampling = false; }
+}, 1000);
+</script>

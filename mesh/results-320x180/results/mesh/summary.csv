@@ -1,0 +1,4 @@
+N,runs,up_kbps_mean,up_kbps_sd,down_kbps_mean,down_kbps_sd,fps_mean,jitter_ms_mean,cpu_busy_pct_mean
+2,3,75.2,0.3,75.6,0.1,10.0,4.8,15
+3,3,150.8,0.6,150.8,0.5,10.0,5.2,26
+4,3,226.6,0.2,226.8,0.4,10.0,5.4,42

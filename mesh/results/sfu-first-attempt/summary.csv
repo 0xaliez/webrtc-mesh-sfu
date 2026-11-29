@@ -1,0 +1,4 @@
+group,runs,up_kbps_mean,up_kbps_sd,down_kbps_mean,down_kbps_sd,fps_mean,fps_sd,jitter_ms_mean,rtt_ms_mean,setup_ms_mean,lost_pkts_mean,cpu_busy_pct_mean,server_in_kbps,server_out_kbps
+N2,3,79.8,4.4,78.8,4.1,10.0,0.0,3.8,5.3,975,0.0,20,203,196
+N3,3,73.6,9.1,74.0,34.7,6.9,3.8,7.3,20.2,1593,0.0,38,322,598
+N4,3,57.2,12.3,79.4,12.2,6.3,1.3,8.5,11.5,1411,0.0,59,457,1246
