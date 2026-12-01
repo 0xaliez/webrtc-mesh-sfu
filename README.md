@@ -25,6 +25,7 @@ webrtc-lab/                      <- repository root
 │   ├── impair.sh                apply / clear / show loss and delay
 │   ├── capture.sh               short call with packet captures
 │   ├── demo.sh                  visible windows for the live demo
+│   ├── demo-live.sh             interactive demo harness (routes, traceroute, live impairment, mode switch)
 │   ├── netlog.sh                server byte counters (started by the sweeps)
 │   ├── summarize.js             results tables (mean ± SD, per-run lines, CSV)
 │   ├── results/
@@ -34,6 +35,7 @@ webrtc-lab/                      <- repository root
 │   └── captures/                .pcapng files and their stats folders
 └── README.md                    this file
 ```
+
 
 Every command below is run from `~/webrtc-lab/mesh` unless it says otherwise.
 
@@ -192,6 +194,25 @@ sudo ./impair.sh rtt 100        watch RTT in the stats box
 sudo ./impair.sh clear
 ```
 Demo windows are not used for measurements: visible windows add rendering load, and their bitrates are lower than the headless runs.
+
+### 6.1 Interactive demo harness: `demo-live.sh`
+
+One terminal that ties the demo together:
+```
+./demo-live.sh [N] [mesh|sfu]          defaults: 3 mesh
+```
+It first prints the routing tables of R1 and R2 (`ip route`) and two traceroutes (c1 to the server and c1 to c4, both across the routers), then opens the call windows (as `demo.sh` does) and shows a menu:
+
+| Key | Action |
+|---|---|
+| 1 / 2 | 2% / 5% packet loss on every client link, applied live |
+| 3 / 4 | RTT of 100 / 200 ms on every client link, applied live |
+| 5 | Clear the impairment |
+| 6 | Switch mode: closes the windows cleanly and reopens them in the other architecture (mesh to SFU or back), about 10 s |
+| 7 | Show the routes and traceroutes again, plus the current impairment |
+| q | Quit (windows closed, impairment cleared) |
+
+Only one impairment is active at a time (a new choice replaces the previous one). The stats box in each window updates every second, so the effect of a keypress shows up in lost packets, upload, jitter and RTT. To switch modes, start **both** server sets first: `server.js` for the mesh, and LiveKit plus `sfu-server.js` for the SFU. The switch restarts the call; it does not move a running call from one architecture to the other.
 
 ## 7. What the results contain
 

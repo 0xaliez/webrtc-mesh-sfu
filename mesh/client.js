@@ -28,6 +28,14 @@ const host = new URL(url).hostname;
   const page = await (await browser.newContext(headed ? { viewport: null } : {})).newPage();
   page.on('console', m => { if (m.type() === 'error') console.log(label, 'console error:', m.text()); });
   page.on('pageerror', e => console.log(label, 'PAGE CRASHED:', e.message));
+  // stop cleanly when asked (demo-live.sh switching modes, or Ctrl+C): leave the room, close the browser
+  const shutdown = async () => {
+    try { await page.evaluate(() => window.leave ? window.leave() : null); } catch (e) {}
+    try { await browser.close(); } catch (e) {}
+    process.exit(0);
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
   await page.goto(url);
 
   await new Promise(r => setTimeout(r, Number(secs) * 1000));
